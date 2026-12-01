@@ -3,6 +3,29 @@
 All notable changes to `smallcat-chonk` are listed here. The version is taken
 from the git tag (`vX.Y.Z`).
 
+## 0.6.8 - 2026-12-01
+
+### Added
+
+- `exclude()` on `Model.objects` and on queries: the opposite of `where()`. It
+  drops the rows that match an SQL predicate and/or lookups
+  (`Order.objects.exclude(status="closed", id__lt=3)`), with the same checks as
+  `where()`. It can be repeated and combined with `where()` in any order. A row
+  whose predicate is `NULL` is not dropped.
+- `first()` and `last()` return one row, as a one-row DataFrame or, with
+  `as_models=True`, as a model instance, or `None` if no row matches. Without
+  `order_by()` they follow the order in which the data is stored, which Delta
+  tables and globs do not guarantee.
+- `count()` returns the number of rows that match. It only checks the schema:
+  the data is not validated.
+- `order_by(*fields)` sorts the result of `all()`, `as_models()`, `lazy()`,
+  `first()` and `last()`. Prefix a field with `-` for descending order, as in
+  Django. Nulls go last in ascending order and first in descending order. Fields
+  are checked against the model, and a field left out of `select()` can still be
+  used to sort. `count()` ignores the order.
+- The querying guide (`docs/querying-models.md`) and the runnable example
+  (`docs/examples/querying_models.py`) cover the new methods.
+
 ## 0.6.7 - 2026-11-26
 
 ### Fixed
