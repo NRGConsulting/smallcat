@@ -696,14 +696,34 @@ def _merge_keys_for(
             )
             raise ModelQueryError(msg)
         return None
+    return _checked_keys(
+        model,
+        meta,
+        spec,
+        call_keys,
+        "save(..., mode='merge', merge_keys=[...])",
+    )
+
+
+def _checked_keys(
+    model: "type[Model]",
+    meta: ModelMeta,
+    spec: ModelSchema,
+    call_keys: Sequence[str] | None,
+    how: str,
+) -> tuple[str, ...]:
+    """The keys of a call, else `Meta.merge_keys`, checked against the model.
+
+    `how` is how the call spells the keys, for the message when there are none.
+    """
     if isinstance(call_keys, str):
         msg = "merge_keys must be a list of field names, not a string"
         raise ModelQueryError(msg)
     keys = tuple(call_keys) if call_keys is not None else meta.merge_keys
     if not keys:
         msg = (
-            f"{model.__name__} has no merge keys: pass "
-            "save(..., mode='merge', merge_keys=[...]) or set Meta.merge_keys"
+            f"{model.__name__} has no merge keys: pass {how} or set "
+            "Meta.merge_keys"
         )
         raise ModelQueryError(msg)
     if len(set(keys)) != len(keys):
@@ -717,6 +737,33 @@ def _merge_keys_for(
         )
         raise ModelQueryError(msg)
     return keys
+
+
+def delete_instance(instance: "Model", merge_keys: Sequence[str] | None = None) -> int:
+    """Delete the row of an instance, found by its keys. See `Model.delete`."""
+    model = type(instance)
+    meta: ModelMeta | None = model.__smallcat_meta__
+    spec: ModelSchema | None = model.__smallcat_schema__
+    if meta is None or spec is None:
+        msg = f"{model.__name__} has no Meta: it cannot delete rows"
+        raise ModelDefinitionError(msg)
+    # What cannot be done at all is said before what is missing for doing it
+    _require_write_mode(
+        model,
+        current_registry().get(model),
+        meta,
+        ModelWriteMode.DELETE,
+    )
+    keys = _checked_keys(model, meta, spec, merge_keys, "delete(merge_keys=[...])")
+    lookups = {key: getattr(instance, key) for key in keys}
+    empty = [key for key, value in lookups.items() if value is None]
+    if empty:
+        msg = (
+            f"{model.__name__}.delete(): the key {empty} is None, which would "
+            "match every row where it is null; give it a value"
+        )
+        raise ModelQueryError(msg)
+    return ModelQuery(model).where(**lookups).delete()
 
 
 def _declared_models(manager_cls: type) -> list[Any]:

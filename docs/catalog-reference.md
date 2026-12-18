@@ -78,12 +78,15 @@ entries:
 * The data must not contain null or repeated keys (it fails before writing) and
   its columns must already exist in the table. `schema_mode` is not supported
   with `merge`.
-* `merge` **never deletes** rows
-  ([#32](https://github.com/NRGConsulting/smallcat/issues/32) tracks deletion).
+* `merge` **never deletes** rows; `Catalog.delete(key, where=...)` does, by a
+  predicate (see [Writing with a catalog](writing-catalog.md#deleting-rows-by-a-predicate)).
+  The delete is logical: the rows stay in the storage until a `VACUUM`.
 * It is only available for `delta_table`; Databricks-hosted tables are not
   supported.
 * `DeltaTableDataset.update(path, predicate, values)` sets columns to constant
   values on the rows a predicate selects (it is not exposed on the catalog).
+* `Catalog.delete(key, where)` removes the rows a predicate selects and returns
+  how many. The predicate is required and cannot be empty.
 
 ## Validation
 
