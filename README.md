@@ -172,7 +172,14 @@ Customer.objects.save(df, mode=ModelWriteMode.OVERWRITE)               # mode is
   `Meta.merge_keys = ["id"]` or pass it with
   `save(df, mode="merge", merge_keys=["id"])`.
 * `allowed_write_modes` in `Meta` limits what a model may do (`[]` is read-only);
-  registering can restrict it further per environment, never widen it.
+  registering can restrict it further per environment, never widen it. By
+  default a model may `append`, `overwrite` and `merge`; **`delete` has to be
+  asked for**: `allowed_write_modes = (*DEFAULT_WRITE_MODES, ModelWriteMode.DELETE)`.
+* `Customer.objects.where(country="ES").delete()` removes the rows a `where()` or
+  `exclude()` selects from a Delta table and returns how many (there is no delete
+  without a condition). `Customer(id=3, ...).delete()` removes one row by its
+  keys, and `catalog.delete("customers", where="id = 3")` does it through a
+  catalog. The delete is logical: the rows stay in the storage until a `VACUUM`.
 * `validation_mode` is `STRICT` (types must match) or `COERCE` (cast, failing only on
   values that cannot be cast without loss).
 

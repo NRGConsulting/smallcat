@@ -14,11 +14,29 @@ class ModelWriteMode(StrEnum):
         MERGE: Insert the rows whose key is new and update the ones whose key
             already exists, by `merge_keys`. Nothing is deleted. Only Delta
             tables support it.
+        DELETE: Delete the rows a `where()`/`exclude()` query selects. Only
+            Delta tables support it. It is not in
+            :data:`DEFAULT_WRITE_MODES`: a model has to ask for it.
     """
 
     APPEND = "append"
     OVERWRITE = "overwrite"
     MERGE = "merge"
+    DELETE = "delete"
+
+
+DEFAULT_WRITE_MODES: tuple[ModelWriteMode, ...] = (
+    ModelWriteMode.APPEND,
+    ModelWriteMode.OVERWRITE,
+    ModelWriteMode.MERGE,
+)
+"""The write modes a model allows when `Meta.allowed_write_modes` is not set.
+
+`DELETE` is left out because it destroys data: a model asks for it explicitly,
+and being a tuple this adds it with no ceremony::
+
+    allowed_write_modes = (*DEFAULT_WRITE_MODES, ModelWriteMode.DELETE)
+"""
 
 
 class ModelFileFormat(StrEnum):

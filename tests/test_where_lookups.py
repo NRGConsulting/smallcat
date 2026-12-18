@@ -368,3 +368,48 @@ def test_kinds_and_operators():
     assert OPERATORS["other"] == ("isnull",)
     assert "contains" not in OPERATORS["int"]
     assert "lt" not in OPERATORS["str"]
+
+
+# ---------- the delta-rs dialect (used by delete) ----------
+
+
+def _schema():
+    return Job.__smallcat_schema__
+
+
+def _delta(**lookups):
+    return lookups_to_sql(_schema(), lookups, dialect="delta")
+
+
+def test_the_delta_dialect_escapes_like_with_a_backslash_and_no_clause():
+    sql = _delta(name__contains="50%_\\!")
+    assert sql.endswith("LIKE '%50\\%\\_\\\\!%'")
+    assert "ESCAPE" not in sql
+
+
+def test_the_default_dialect_still_uses_the_bang_escape():
+    sql = lookups_to_sql(_schema(), {"name__contains": "50%"})
+    assert sql.endswith("LIKE '%50!%%' ESCAPE '!'")
+
+
+def test_the_delta_dialect_writes_datetimes_as_plain_text():
+    sql = _delta(seen__lt=dt.datetime(2025, 1, 2, 3, 4, 5))
+    assert "TIMESTAMP" not in sql
+    assert sql.endswith("< '2025-01-02 03:04:05'")
+
+
+def test_the_delta_dialect_still_checks_the_datetime_values():
+    with pytest.raises(ModelQueryError, match="without time zone"):
+        _delta(seen=dt.datetime(2025, 1, 2, tzinfo=dt.UTC))
+    with pytest.raises(ModelQueryError, match="does not take"):
+        _delta(seen="2025-01-02")
+
+
+def test_the_delta_dialect_keeps_dates_and_numbers():
+    assert "DATE '2025-01-02'" in _delta(born=dt.date(2025, 1, 2))
+    assert _delta(id__in=[1, 2]).endswith("IN (1, 2)")
+
+
+def test_an_unknown_dialect_is_refused():
+    with pytest.raises(ValueError, match="unknown dialect"):
+        lookups_to_sql(_schema(), {"id": 1}, dialect="postgres")

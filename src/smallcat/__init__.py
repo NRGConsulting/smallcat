@@ -69,6 +69,7 @@ if typing.TYPE_CHECKING:
         DuplicateConnectionError,
     )
     from smallcat.models import (
+        DEFAULT_WRITE_MODES,
         Model,
         ModelFileFormat,
         ModelRegistry,
@@ -100,6 +101,7 @@ _LAZY_EXPORTS = {
         "smallcat.connections_config",
         "DuplicateConnectionError",
     ),
+    "DEFAULT_WRITE_MODES": ("smallcat.models", "DEFAULT_WRITE_MODES"),
     "Model": ("smallcat.models", "Model"),
     "ModelFileFormat": ("smallcat.models", "ModelFileFormat"),
     "ModelRegistry": ("smallcat.models", "ModelRegistry"),
@@ -110,6 +112,7 @@ _LAZY_EXPORTS = {
 }
 
 __all__ = [
+    "DEFAULT_WRITE_MODES",
     "Catalog",
     "ConnectionNotFoundError",
     "ConnectionNotLoadedError",

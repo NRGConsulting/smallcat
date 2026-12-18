@@ -78,6 +78,7 @@ query.count()        # number of rows
 | `count()` | `int` | How many rows match. |
 | `order_by(*fields)` | query | Sorts by one or more fields; `"-field"` is descending. See [`order_by`](#order_by). |
 | `select(*fields)` | query | Only some fields; names must be fields of the model. |
+| `delete()` | `int` | Deletes the rows the query selects (Delta; the model must allow `delete`). Needs `where()` or `exclude()` first. See [Writing with a model](writing-models.md#deleting-rows). |
 | `create_table()` | `bool` | Creates the dataset empty, with the model's schema, if it does not exist. See [Creating the table](#creating-the-table). |
 
 ## `filter`: Polars expressions

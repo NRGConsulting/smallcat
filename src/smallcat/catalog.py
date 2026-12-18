@@ -179,6 +179,27 @@ class EntryBase(BaseModel, ABC):
         """Create this entry's dataset empty, with the given Arrow schema."""
         self.build_dataset().create_empty(self.location, schema)
 
+    def delete(self, where: str) -> int:
+        """Delete the rows that satisfy an SQL predicate (Delta tables only).
+
+        Args:
+            where: SQL condition selecting the rows. It cannot be empty.
+
+        Returns:
+            The number of rows deleted.
+
+        Raises:
+            NotImplementedError: If the entry is not a Delta table, or its
+                connection is Databricks.
+            ValueError: If the predicate is empty or unsafe, or the table does
+                not exist or does not accept it.
+        """
+        msg = (
+            f"delete is only available for delta_table entries, not "
+            f"{getattr(self, 'file_format', type(self).__name__)}"
+        )
+        raise NotImplementedError(msg)
+
     def scan_polars(self, columns: list[str] | None = None) -> "pl.LazyFrame":
         """Lazily scan this entry's dataset as a Polars LazyFrame.
 
@@ -355,6 +376,25 @@ class DeltaTableEntry(EntryBase):
             load_options=self.load_options,
             save_options=self.save_options,
         )
+
+    def delete(self, where: str) -> int:
+        """Delete the rows that satisfy an SQL predicate.
+
+        The delete is logical: the removed rows stay in the storage, and
+        readable with time travel, until a ``VACUUM``.
+
+        Args:
+            where: SQL condition selecting the rows. It cannot be empty.
+
+        Returns:
+            The number of rows deleted (0 if none matched).
+
+        Raises:
+            NotImplementedError: If the connection is Databricks.
+            ValueError: If the predicate is empty or unsafe, or the table does
+                not exist or does not accept it.
+        """
+        return self.build_dataset().delete(self.location, where)
 
 
 CatalogEntry = CSVEntry | ExcelEntry | ParquetEntry | DeltaTableEntry
@@ -584,6 +624,29 @@ class Catalog(BaseModel):
         """
         entry = self._get_entry(key)
         entry.save_polars(df)
+
+    def delete(self, key: str, where: str) -> int:
+        """Delete the rows of a Delta table that satisfy an SQL predicate.
+
+        Resolves the catalog entry identified by ``key`` and delegates to
+        :meth:`EntryBase.delete`. The delete is logical: the removed rows stay
+        in the storage, and readable with time travel, until a ``VACUUM``.
+
+        Args:
+            key: The catalog entry name.
+            where: SQL condition selecting the rows. It cannot be empty.
+
+        Returns:
+            The number of rows deleted (0 if none matched).
+
+        Raises:
+            KeyError: If ``key`` is not present in the catalog.
+            NotImplementedError: If the entry is not a Delta table, or its
+                connection is Databricks.
+            ValueError: If the predicate is empty or unsafe, or the table does
+                not exist or does not accept it.
+        """
+        return self._get_entry(key).delete(where)
 
     def scan_polars(
         self,

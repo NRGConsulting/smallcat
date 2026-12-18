@@ -21,7 +21,12 @@ Example:
   >>> Customer(id=1, name="Ana").save()  # merge by Meta.merge_keys (Delta)
 """
 
-from smallcat.models.enums import ModelFileFormat, ModelValidationMode, ModelWriteMode
+from smallcat.models.enums import (
+    DEFAULT_WRITE_MODES,
+    ModelFileFormat,
+    ModelValidationMode,
+    ModelWriteMode,
+)
 from smallcat.models.errors import (
     ModelDefinitionError,
     ModelError,
@@ -45,6 +50,7 @@ from smallcat.models.registry import (
 from smallcat.models.schema import UnsupportedFieldTypeError
 
 __all__ = [
+    "DEFAULT_WRITE_MODES",
     "ManagerDescriptor",
     "Model",
     "ModelDefinitionError",
