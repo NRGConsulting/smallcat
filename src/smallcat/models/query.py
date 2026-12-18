@@ -18,6 +18,12 @@ and `order_by()` combine with either.
 
 `first()` and `last()` return one row (or `None`) and `count()` the number of
 rows. Without `order_by()`, rows come in the order the dataset stores them.
+
+`delete()` removes the rows a `where()`/`exclude()` query selects (Delta tables
+only, and only if the model allows `delete`). It is not available on
+`Model.objects` itself: there is no delete without a condition.
+
+    Customer.objects.where(country="ES", id__lt=10).delete()   # -> rows deleted
 """
 
 import copy
@@ -100,6 +106,12 @@ class ModelQuery[M: "Model"]:
         where_sql: An SQL predicate (DuckDB), alternative to `filters`.
         exclude_sql: SQL predicates (DuckDB) whose rows are dropped, one per
             `exclude()` call. Alternative to `filters`.
+        where_free: The SQL text given to `where()`, as written.
+        where_lookups: The lookups given to `where()`, as ``(name, value)``.
+        exclude_parts: What each `exclude()` call got, as ``(sql, lookups)``.
+            `where_free`, `where_lookups` and `exclude_parts` keep the parts
+            that `where_sql` and `exclude_sql` render, so a delete can render
+            the lookups again for delta-rs.
         columns: The columns to read, or `None` for all of them.
         ordering: The fields to sort by (a leading `-` means descending), or
             `None` for the order the dataset stores the rows in.
@@ -109,6 +121,9 @@ class ModelQuery[M: "Model"]:
     filters: tuple[pl.Expr, ...] = ()
     where_sql: str | None = None
     exclude_sql: tuple[str, ...] = ()
+    where_free: str | None = None
+    where_lookups: tuple[tuple[str, Any], ...] = ()
+    exclude_parts: tuple[tuple[str | None, tuple[tuple[str, Any], ...]], ...] = ()
     columns: tuple[str, ...] | None = None
     ordering: tuple[str, ...] | None = None
 
@@ -186,12 +201,13 @@ class ModelQuery[M: "Model"]:
                 "(joined with AND)"
             )
             raise ModelQueryError(msg)
+        items = tuple(lookups.items())
         if not lookups:
-            return replace(self, where_sql=sql)
+            return replace(self, where_sql=sql, where_free=sql, where_lookups=items)
         spec: ModelSchema = self.model.__smallcat_schema__  # type: ignore[assignment]
         rendered = lookups_to_sql(spec, lookups)
         combined = rendered if sql is None else f"({sql}) AND ({rendered})"
-        return replace(self, where_sql=combined)
+        return replace(self, where_sql=combined, where_free=sql, where_lookups=items)
 
     def exclude(self, sql: str | None = None, **lookups: Any) -> Self:  # noqa: ANN401
         """Drop the rows that satisfy an SQL predicate and/or lookups.
@@ -231,8 +247,14 @@ class ModelQuery[M: "Model"]:
                 # The lookup messages are written for where(): name this call.
                 msg = str(error).replace("where()", "exclude()")
                 raise ModelQueryError(msg) from None
+        part = (sql, tuple(lookups.items()))
+        if lookups:
             sql = rendered if sql is None else f"({sql}) AND ({rendered})"
-        return replace(self, exclude_sql=(*self.exclude_sql, str(sql)))
+        return replace(
+            self,
+            exclude_sql=(*self.exclude_sql, str(sql)),
+            exclude_parts=(*self.exclude_parts, part),
+        )
 
     def select(self, *names: str) -> Self:
         """Read only some of the model's fields.
@@ -533,6 +555,82 @@ class ModelQuery[M: "Model"]:
         plan = self._plan(ctx)[0]
         return int(plan.select(pl.len()).collect().item())
 
+    def delete(self) -> int:
+        """Delete the rows that the query selects.
+
+        Only a query with `where()` and/or `exclude()` can delete, and only on a
+        Delta table whose model allows ``delete`` (it is not allowed by
+        default: add it to `Meta.allowed_write_modes`). There is no way to
+        delete without a condition. `order_by()` is ignored.
+
+        The delete is logical: it commits a new version of the table, and the
+        removed rows stay in the storage, and readable with time travel, until
+        a ``VACUUM``. Nothing is validated against the model: the rows are
+        removed by the condition alone.
+
+        Lookups are rendered for delta-rs, which runs the delete, so they
+        behave as they do when reading. Hand-written SQL goes to delta-rs
+        as it is written: DuckDB-only syntax such as ``LIKE ... ESCAPE '!'`` or
+        ``TIMESTAMP '...'`` literals is refused with a `ValueError`.
+
+        Returns:
+            The number of rows deleted (0 if none matched).
+
+        Raises:
+            ModelQueryError: If the query has neither `where()` nor `exclude()`,
+                or it uses `filter()` (Polars expressions cannot become a delete
+                predicate) or `select()`.
+            ModelNotRegisteredError: If the model is not registered.
+            ModelWriteNotAllowedError: If the model (or its registration) does
+                not allow ``delete``; read-only models allow none.
+            ModelUnsupportedWriteModeError: If the model is not a Delta table.
+            ValueError: If the SQL is unsafe, the table does not exist or does
+                not accept the predicate.
+        """
+        model = self.model
+        if self.filters:
+            msg = (
+                "delete() takes SQL and lookups only: Polars expressions "
+                "(filter()) cannot be turned into a safe delete predicate; "
+                "use where() or exclude()"
+            )
+            raise ModelQueryError(msg)
+        if self.columns is not None:
+            msg = "delete() removes whole rows: it cannot be used after select()"
+            raise ModelQueryError(msg)
+        if self.where_sql is None and not self.exclude_sql:
+            msg = (
+                "delete() needs where() or exclude() first: it never deletes "
+                f"without a condition (use {model.__name__}.objects.where(...)"
+                ".delete())"
+            )
+            raise ModelQueryError(msg)
+        registry = current_registry()
+        meta: ModelMeta = model.__smallcat_meta__  # type: ignore[assignment]
+        _require_write_mode(model, registry.get(model), meta, ModelWriteMode.DELETE)
+        # No write mode: `delete` is not a mode of the Delta save options
+        entry = registry.entry_for(model)
+        return int(entry.delete(self._delete_predicate()))
+
+    def _delete_predicate(self) -> str:
+        """The `where()` and `exclude()` of the query as a delta-rs predicate."""
+        spec: ModelSchema = self.model.__smallcat_schema__  # type: ignore[assignment]
+
+        def combine(free: str | None, items: tuple[tuple[str, Any], ...]) -> str:
+            if not items:
+                return str(free)
+            rendered = lookups_to_sql(spec, dict(items), dialect="delta")
+            return rendered if free is None else f"({free}) AND ({rendered})"
+
+        parts = []
+        if self.where_sql is not None:
+            parts.append(f"({combine(self.where_free, self.where_lookups)})")
+        parts += [
+            f"NOT COALESCE(({combine(free, items)}), FALSE)"
+            for free, items in self.exclude_parts
+        ]
+        return " AND ".join(parts)
+
     def _plan(self, ctx: _Context) -> tuple[pl.LazyFrame, pl.LazyFrame]:
         """Build the lazy plan and return it with the unfiltered scan."""
         selected = list(self.columns) if self.columns else None
@@ -633,6 +731,40 @@ def _declared_models(manager_cls: type) -> list[Any]:
 
 
 M = TypeVar("M", bound="Model", default="Model")
+
+
+def _require_write_mode(
+    model: "type[Model]",
+    registration: Any,  # noqa: ANN401
+    meta: ModelMeta,
+    write_mode: ModelWriteMode,
+) -> None:
+    """Check that the model allows a write mode and its format can do it.
+
+    Raises:
+        ModelWriteNotAllowedError: If the model (or its registration) does not
+            allow the mode; read-only models allow none.
+        ModelUnsupportedWriteModeError: If the file format cannot do it.
+    """
+    allowed = registration.allowed_write_modes
+    if write_mode not in allowed:
+        if not allowed:
+            msg = f"{model.__name__} is read-only: it allows no write mode"
+        else:
+            msg = (
+                f"{model.__name__} does not allow '{write_mode.value}' "
+                f"(allowed: {sorted(m.value for m in allowed)})"
+            )
+        raise ModelWriteNotAllowedError(msg)
+    reason = unsupported_reason(meta, write_mode)
+    if reason:
+        what = (
+            "delete rows"
+            if write_mode is ModelWriteMode.DELETE
+            else f"be saved with '{write_mode.value}'"
+        )
+        msg = f"{model.__name__} cannot {what}: {reason}"
+        raise ModelUnsupportedWriteModeError(msg)
 
 
 class ModelManager(Generic[M]):
@@ -859,22 +991,7 @@ class ModelManager(Generic[M]):
         meta: ModelMeta = model.__smallcat_meta__  # type: ignore[assignment]
         spec: ModelSchema = model.__smallcat_schema__  # type: ignore[assignment]
 
-        allowed = registration.allowed_write_modes
-        if write_mode not in allowed:
-            if not allowed:
-                msg = f"{model.__name__} is read-only: it allows no write mode"
-            else:
-                msg = (
-                    f"{model.__name__} does not allow '{write_mode.value}' "
-                    f"(allowed: {sorted(m.value for m in allowed)})"
-                )
-            raise ModelWriteNotAllowedError(msg)
-        reason = unsupported_reason(meta, write_mode)
-        if reason:
-            msg = (
-                f"{model.__name__} cannot be saved with '{write_mode.value}': {reason}"
-            )
-            raise ModelUnsupportedWriteModeError(msg)
+        _require_write_mode(model, registration, meta, write_mode)
 
         keys = _merge_keys_for(model, meta, spec, write_mode, merge_keys)
         frame = validate_frame(_to_frame(model, data), spec, meta.validation_mode)
