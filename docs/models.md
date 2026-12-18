@@ -49,7 +49,7 @@ reported together.
 |-----------|----------|-------------|
 | `location` | yes | Path of the data, relative to the connection's base. |
 | `file_format` | yes | A `ModelFileFormat`: `CSV`, `EXCEL`, `PARQUET` or `DELTA_TABLE`. The string (`"parquet"`) is accepted too. Any other value is rejected, listing the valid ones. |
-| `allowed_write_modes` | no | The [write modes](#writing) the model permits. By default all of them. `[]` makes the model read-only. |
+| `allowed_write_modes` | no | The [write modes](#writing) the model permits. By default `DEFAULT_WRITE_MODES` (`append`, `overwrite` and `merge`): **`delete` is not in it**, a model asks for it with `(*DEFAULT_WRITE_MODES, ModelWriteMode.DELETE)`. `[]` makes the model read-only. |
 | `validation_mode` | no | `ModelValidationMode.STRICT` (default) or `COERCE`. See [Validation](#validation). |
 | `load_options` | no | Format options applied when reading. |
 | `save_options` | no | Format options applied when writing. |
@@ -224,6 +224,7 @@ default** (except in `instance.save()`, see
 | `OVERWRITE` | **Replaces the whole dataset** with the data you pass. | `csv`, `excel` and `parquet` (a single file), and `delta_table` |
 | `APPEND` | **Adds** the rows to what exists. | `delta_table` only |
 | `MERGE` | **Inserts** the rows whose key is new and **updates** the ones whose key already exists. It never deletes. | `delta_table` only |
+| `DELETE` | **Deletes** the rows a `where()`/`exclude()` query selects. It is not a `save` mode (see [Deleting rows](writing-models.md#deleting-rows)) and **is not allowed by default**. | `delta_table` only |
 
 Saving one object with `OVERWRITE` leaves a dataset of one row; use `MERGE` to
 upsert it by key.
@@ -266,15 +267,15 @@ Customer.objects.save(df, mode="merge", merge_keys=["email"])   # replaces them
   without `merge_keys`.
 * `allowed_write_modes` includes `merge` by default; restrict it like the other
   modes.
-* Rows are not deleted by a merge (deleting by predicate is a separate issue,
-  [#32](https://github.com/NRGConsulting/smallcat/issues/32)).
+* Rows are not deleted by a merge: to delete, see
+  [Deleting rows](writing-models.md#deleting-rows).
 
 A mode that is not a `ModelWriteMode` raises `ValueError` listing the valid
 ones. These cases are refused *before anything is written*:
 
 | Error | Cause |
 |-------|-------|
-| `ModelWriteNotAllowedError` | The mode is not in `allowed_write_modes`, or the model is read-only. |
+| `ModelWriteNotAllowedError` | The mode (a save mode, or `delete`) is not in `allowed_write_modes`, or the model is read-only. |
 | `ModelUnsupportedWriteModeError` | The format cannot do it: `APPEND` or `MERGE` on a file, or `OVERWRITE` on partitioned Parquet. |
 | `ModelQueryError` | `MERGE` without keys, `merge_keys` with another mode, or a key that is not a field of the model. |
 | `ValueError` | The data has null or repeated merge keys, or columns the Delta table does not have. |

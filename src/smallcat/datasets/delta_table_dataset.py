@@ -26,7 +26,15 @@ Merge:
   With ``mode: merge`` rows are matched on ``merge_keys``: matching rows are
   updated (all columns but the keys, or only ``update_columns``) and the rest
   are inserted. Nothing is deleted. The table is created if it does not exist.
-  :meth:`DeltaTableDataset.update` changes rows selected by a predicate.
+  :meth:`DeltaTableDataset.update` changes rows selected by a predicate and
+  :meth:`DeltaTableDataset.delete` removes them.
+
+Delete:
+  The delete is logical: it commits a new table version, and the removed rows
+  stay in the storage (and readable with time travel) until a ``VACUUM``, which
+  smallcat does not run yet. The predicate runs in delta-rs (DataFusion), not in
+  DuckDB: it is checked by DuckDB's parser, but a few DuckDB-only spellings
+  (``LIKE ... ESCAPE '!'``, ``TIMESTAMP '...'`` literals) are refused.
 
 Notes:
   Databricks connections are rejected explicitly on both read and write.
@@ -44,7 +52,7 @@ import polars as pl
 import pyarrow as pa
 import pyarrow.dataset as pads
 from deltalake import DeltaTable, write_deltalake
-from deltalake.exceptions import TableNotFoundError
+from deltalake.exceptions import DeltaError, TableNotFoundError
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from smallcat.connections import ConnType
@@ -489,6 +497,53 @@ class DeltaTableDataset(BaseDataset[DeltaTableLoadOptions, DeltaTableSaveOptions
             msg = f"columns {unknown} are not in the Delta table"
             raise ValueError(msg)
         return target.update(updates=updates, predicate=predicate)
+
+    def delete(self, path: str, where: str) -> int:
+        """Delete the rows that satisfy a predicate.
+
+        The delete is logical: it commits a new version of the table, and the
+        removed rows stay in the storage, and readable with time travel, until a
+        ``VACUUM``. Nothing is written when no row matches.
+
+        The predicate is checked with DuckDB's parser (same restrictions as a
+        `where`: one expression, no subqueries) but executed by delta-rs
+        (DataFusion), so DuckDB-only syntax such as ``LIKE ... ESCAPE '!'`` or
+        ``TIMESTAMP '...'`` literals is refused with a ``ValueError``.
+
+        Args:
+          path: Relative path to the Delta table.
+          where: SQL condition selecting the rows to delete. It cannot be empty:
+            a delete never empties the table by accident.
+
+        Returns:
+          The number of rows deleted (0 if none matched).
+
+        Raises:
+          NotImplementedError: For Databricks connections.
+          ValueError: If the predicate is empty, unsafe or not accepted by the
+            table (for example, a column that does not exist), or the table
+            does not exist.
+        """
+        if self._conn_type is ConnType.DATABRICKS:
+            raise NotImplementedError(DATABRICKS_UNSUPPORTED_MSG)
+        if not where or not where.strip():
+            msg = "delete requires a non-empty predicate"
+            raise ValueError(msg)
+        self._validated_where(where)
+        try:
+            target = DeltaTable(
+                self._full_uri(path),
+                storage_options=self._delta_storage_options(),
+            )
+        except TableNotFoundError as exc:
+            msg = f"there is no Delta table at {path!r}: nothing to delete from"
+            raise ValueError(msg) from exc
+        try:
+            metrics = target.delete(where)
+        except DeltaError as exc:
+            msg = f"the Delta table did not accept the predicate {where!r}: {exc}"
+            raise ValueError(msg) from exc
+        return int(metrics.get("num_deleted_rows", 0))
 
 
 def _ident(name: str) -> str:

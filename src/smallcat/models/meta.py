@@ -12,11 +12,15 @@ storage in each environment.
         class Meta:
             location = "silver/customers"
             file_format = ModelFileFormat.PARQUET   # or the string "parquet"
-            allowed_write_modes = [ModelWriteMode.OVERWRITE]   # default: all
+            allowed_write_modes = [ModelWriteMode.OVERWRITE]   # default: see below
             merge_keys = ["id"]            # Delta only; used by mode="merge"
             validation_mode = ModelValidationMode.STRICT       # default
             load_options = {"hive_partitioning": True}
             save_options = {}
+
+Without `allowed_write_modes` a model allows `DEFAULT_WRITE_MODES` (`append`,
+`overwrite` and `merge`). `delete` destroys data, so it is not among them: ask
+for it with ``(*DEFAULT_WRITE_MODES, ModelWriteMode.DELETE)``.
 
 `load_options` and `save_options` are the format options that datasets already
 accept in a catalog (`sep`, `header`, `partition_by`, ...) and are validated
@@ -29,6 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from smallcat.catalog import CatalogEntry
 from smallcat.models.enums import (
+    DEFAULT_WRITE_MODES,
     ModelFileFormat,
     ModelValidationMode,
     ModelWriteMode,
@@ -59,7 +64,9 @@ class ModelMeta(BaseModel):
         file_format: A :class:`ModelFileFormat` (or its value: `csv`, `excel`,
             `parquet`, `delta_table`).
         allowed_write_modes: The write modes the model permits. Empty means the
-            model is read-only. By default every mode is allowed.
+            model is read-only. By default `DEFAULT_WRITE_MODES` (every mode but
+            `delete`); add it with
+            ``(*DEFAULT_WRITE_MODES, ModelWriteMode.DELETE)``.
         merge_keys: Fields that identify a row when saving with mode `merge`
             (Delta tables only). A call to `save(..., merge_keys=...)` takes
             precedence. They are checked against the fields at registration.
@@ -100,7 +107,7 @@ def _parse_enums(values: dict[str, Any], problems: list[str]) -> None:
     try:
         values["allowed_write_modes"] = frozenset(
             parse_enum(ModelWriteMode, m, "write mode")
-            for m in (ModelWriteMode if modes is None else modes)
+            for m in (DEFAULT_WRITE_MODES if modes is None else modes)
         )
     except (ValueError, TypeError) as e:
         problems.append(f"Meta.allowed_write_modes: {e}")
@@ -262,6 +269,11 @@ def unsupported_reason(meta: ModelMeta, mode: ModelWriteMode) -> str | None:
     """
     if meta.file_format is ModelFileFormat.DELTA_TABLE:
         return None
+    if mode is ModelWriteMode.DELETE:
+        return (
+            f"{meta.file_format} files cannot have rows deleted; "
+            "only Delta tables support 'delete'"
+        )
     if mode is ModelWriteMode.MERGE:
         return (
             f"{meta.file_format} files cannot be merged by key; "

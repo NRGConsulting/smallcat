@@ -76,6 +76,11 @@ use it, see the [Models guide](../models.md),
       show_root_heading: true
       members: true
 
+::: smallcat.models.enums.DEFAULT_WRITE_MODES
+    options:
+      heading_level: 3
+      show_root_heading: true
+
 ::: smallcat.models.enums.ModelValidationMode
     options:
       heading_level: 3

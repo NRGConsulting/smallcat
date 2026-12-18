@@ -40,7 +40,7 @@ from smallcat.models.enums import ModelWriteMode
 from smallcat.models.errors import ModelDefinitionError
 from smallcat.models.formats import unsupported_fields
 from smallcat.models.meta import ModelMeta, parse_meta
-from smallcat.models.query import ManagerDescriptor, ModelManager
+from smallcat.models.query import ManagerDescriptor, ModelManager, delete_instance
 from smallcat.models.schema import (
     ExtraPolicy,
     FieldSpec,
@@ -116,6 +116,13 @@ class Model(BaseModel):
                 f"CustomerManager()), got {type(declared).__name__}"
             )
             raise ModelDefinitionError(msg)
+        if "delete" in cls.model_fields:
+            msg = (
+                f"'delete' is a reserved name on models: {cls.__name__} cannot "
+                "have a field called 'delete' (it is the method that deletes "
+                "the instance's row)"
+            )
+            raise ModelDefinitionError(msg)
         if "save" in cls.model_fields:
             msg = (
                 f"'save' is a reserved name on models: {cls.__name__} cannot "
@@ -181,6 +188,37 @@ class Model(BaseModel):
             ModelSchemaValidationError: If the row does not match the model.
         """
         type(self).objects.save(self, mode=mode, merge_keys=merge_keys)
+
+    def delete(self, *, merge_keys: Sequence[str] | None = None) -> int:
+        """Delete the stored row that has this instance's keys.
+
+        Shortcut for ``type(self).objects.where(key=value, ...).delete()`` with
+        the keys of ``Meta.merge_keys`` (or ``merge_keys``) and the values of
+        this instance. The row is found by its keys alone: the other fields are
+        not compared, and the instance does not need to be saved. The delete is
+        logical: the row stays in the storage, and readable with time travel,
+        until a ``VACUUM``.
+
+        Only Delta tables can delete, and the model has to allow ``delete`` in
+        ``Meta.allowed_write_modes`` (it is not allowed by default).
+
+        Args:
+            merge_keys: Fields that identify the row. By default
+                ``Meta.merge_keys``.
+
+        Returns:
+            The number of rows deleted: 1, or 0 if there was no such row (more
+            than 1 if the keys are not unique).
+
+        Raises:
+            ModelNotRegisteredError: If the model is not registered.
+            ModelQueryError: If there are no keys (neither in the call nor in
+                ``Meta``), a key is not a field of the model, or a key of the
+                instance is ``None``.
+            ModelWriteNotAllowedError: If the model does not allow ``delete``.
+            ModelUnsupportedWriteModeError: If the model is not a Delta table.
+        """
+        return delete_instance(self, merge_keys)
 
     @model_validator(mode="before")
     @classmethod

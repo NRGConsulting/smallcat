@@ -13,7 +13,9 @@ defined per model: the fields and their types are read from the model itself.
 
 They are rendered to an SQL predicate (DuckDB). Names come from the model and
 values are typed literals that this module quotes, so nothing the caller passes
-is ever interpreted as SQL.
+is ever interpreted as SQL. A delete runs in delta-rs (DataFusion), which does
+not accept two DuckDB spellings, so the same lookups can be rendered for it
+(``dialect="delta"``, see :func:`lookups_to_sql`).
 
 Operators:
 
@@ -70,6 +72,9 @@ _COMPARISON_SQL = {
     "gte": ">=",
 }
 _LIKE_ESCAPE = "!"
+_DELTA_LIKE_ESCAPE = "\\"
+DIALECTS = ("duckdb", "delta")
+"""The SQL dialects lookups can be rendered for."""
 
 
 def kind_of(dtype: pl.DataType) -> str:
@@ -215,17 +220,21 @@ def _resolve(
     raise ModelQueryError(msg)
 
 
-def _like(operator: str, value: str) -> str:
+def _like(operator: str, value: str, *, delta: bool = False) -> str:
+    escape = _DELTA_LIKE_ESCAPE if delta else _LIKE_ESCAPE
     escaped = (
-        value.replace(_LIKE_ESCAPE, _LIKE_ESCAPE * 2)
-        .replace("%", _LIKE_ESCAPE + "%")
-        .replace("_", _LIKE_ESCAPE + "_")
+        value.replace(escape, escape * 2)
+        .replace("%", escape + "%")
+        .replace("_", escape + "_")
     )
     pattern = {
         "contains": f"%{escaped}%",
         "startswith": f"{escaped}%",
         "endswith": f"%{escaped}",
     }[operator]
+    if delta:
+        # delta-rs only escapes with a backslash, which is its default: no clause
+        return f"LIKE {sql_string_literal(pattern)}"
     return f"LIKE {sql_string_literal(pattern)} ESCAPE '{_LIKE_ESCAPE}'"
 
 
@@ -273,7 +282,25 @@ def _enum_values(value: object) -> object:
     return value
 
 
-def _condition(spec: FieldSpec, operator: str, value: object, key: str) -> str:
+def _delta_datetime(label: str, value: object) -> str:
+    """A datetime for delta-rs, which compares a plain text literal.
+
+    `TIMESTAMP '...'` is typed in nanoseconds and delta-rs refuses to compare
+    it with the microsecond columns Delta tables hold.
+    """
+    _datetime(label, value)  # same checks
+    assert isinstance(value, dt.datetime)  # narrowing for mypy
+    return sql_string_literal(value.isoformat(sep=" "))
+
+
+def _condition(
+    spec: FieldSpec,
+    operator: str,
+    value: object,
+    key: str,
+    *,
+    delta: bool = False,
+) -> str:
     """Render one lookup as an SQL condition."""
     column = _quote_identifier(spec.name)
     kind = kind_of(spec.dtype)
@@ -285,6 +312,8 @@ def _condition(spec: FieldSpec, operator: str, value: object, key: str) -> str:
         return f"{column} IS {'' if value else 'NOT '}NULL"
 
     render = _RENDER[kind]  # `other` fields only reach here with isnull, handled above
+    if delta and kind == "datetime":
+        render = _delta_datetime
     if kind == "time":
         # Polars stores a time as TIME_NS in Parquet and DuckDB will not compare
         # that with a TIME literal; casting the column works for every format.
@@ -294,32 +323,44 @@ def _condition(spec: FieldSpec, operator: str, value: object, key: str) -> str:
     if operator in {"contains", "startswith", "endswith"}:
         if not isinstance(value, str):
             raise _bad_value(key, "str", value)
-        return f"{column} {_like(operator, value)}"
+        return f"{column} {_like(operator, value, delta=delta)}"
     if value is None and operator in {"exact", "ne"}:
         return f"{column} IS {'NOT ' if operator == 'ne' else ''}NULL"
     return f"{column} {_COMPARISON_SQL[operator]} {render(key, value)}"
 
 
-def lookups_to_sql(schema: ModelSchema, lookups: Mapping[str, object]) -> str:
+def lookups_to_sql(
+    schema: ModelSchema,
+    lookups: Mapping[str, object],
+    *,
+    dialect: str = "duckdb",
+) -> str:
     """Render lookups as one SQL predicate, joined with AND.
 
     Args:
         schema: The schema of the model the lookups refer to.
         lookups: Lookup names and their values, e.g. ``{"job_id__lte": 2}``.
+        dialect: ``"duckdb"`` (the default, for reads) or ``"delta"`` (for
+            delta-rs, which runs deletes): it escapes `LIKE` with a backslash
+            and writes datetimes as plain text literals.
 
     Returns:
-        The SQL predicate (DuckDB).
+        The SQL predicate.
 
     Raises:
         ModelQueryError: If there are no lookups, a name is not a field of the
             model, an operator is not available for the field's type, or a
             value does not suit the field.
+        ValueError: If `dialect` is not one of :data:`DIALECTS`.
     """
+    if dialect not in DIALECTS:
+        msg = f"unknown dialect {dialect!r}; expected one of: {', '.join(DIALECTS)}"
+        raise ValueError(msg)
     if not lookups:
         msg = "where() needs lookups such as job_id__lte=2, or sql='...'"
         raise ModelQueryError(msg)
     parts = []
     for key, value in lookups.items():
         spec, operator = _resolve(schema.model_name, schema.fields, key)
-        parts.append(_condition(spec, operator, value, key))
+        parts.append(_condition(spec, operator, value, key, delta=dialect == "delta"))
     return " AND ".join(parts)

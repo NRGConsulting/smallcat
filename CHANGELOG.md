@@ -3,6 +3,42 @@
 All notable changes to `smallcat-chonk` are listed here. The version is taken
 from the git tag (`vX.Y.Z`).
 
+## 0.6.9 - 2026-12-18
+
+### Added
+
+- `where(...).delete()` (and `exclude(...)`) deletes the rows a query selects from
+  a Delta table and returns how many it deleted:
+  `Customer.objects.where(country="ES", id__lt=10).delete()`. It takes SQL and
+  lookups, and every lookup operator deletes the rows it reads. There is no
+  delete without a condition: `Customer.objects.delete()` does not exist, a query
+  with neither `where()` nor `exclude()` raises `ModelQueryError`, and `filter()`
+  (Polars) or `select()` before `delete()` raise it too.
+- `instance.delete()` deletes the row with the instance's keys (`Meta.merge_keys`,
+  or `delete(merge_keys=[...])`) and returns the number of rows deleted. A key that
+  is `None` is refused.
+- `ModelWriteMode.DELETE`, and `DEFAULT_WRITE_MODES`, the modes a model allows
+  when `Meta.allowed_write_modes` is not set (`append`, `overwrite` and `merge`).
+  A model asks for the delete explicitly:
+  `allowed_write_modes = (*DEFAULT_WRITE_MODES, ModelWriteMode.DELETE)`. A model
+  that does not, or a read-only one, raises `ModelWriteNotAllowedError`; a
+  registration can take `delete` away but not add it. Only Delta tables delete
+  (`ModelUnsupportedWriteModeError` otherwise).
+- `Catalog.delete(key, where=...)` and `DeltaTableDataset.delete(path, where)`
+  delete the rows a SQL predicate selects from a Delta table. The predicate is
+  required and cannot be empty, and goes through the same check as a `where`.
+  Entries that are not Delta tables raise `NotImplementedError`.
+- The delete is logical: it commits a new table version, and the rows stay in
+  the storage, and readable with time travel, until a `VACUUM` (not run by
+  smallcat yet). When no row matches, nothing is written.
+
+### Changed
+
+- `delete` is a reserved name on models, like `save` and `objects`: a field called
+  `delete` raises `ModelDefinitionError` when the model is defined.
+- A model's default `allowed_write_modes` is now `DEFAULT_WRITE_MODES` instead of
+  "every mode". Nothing changes for existing models, since none could delete.
+
 ## 0.6.8 - 2026-12-01
 
 ### Added

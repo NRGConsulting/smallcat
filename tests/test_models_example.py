@@ -202,6 +202,10 @@ def test_the_writing_catalog_page_prints_what_it_documents():
     assert "first run       2 rows" in out
     assert "second run      2 rows" in out  # ignore: the second save did nothing
     assert "rows updated    1" in out
+    assert "rows deleted    1" in out
+    assert "(3, 'grace', 'Boston')]" in out
+    assert "no match        0 rows" in out
+    assert "no condition    ValueError - delete requires a non-empty predicate" in out
 
 
 def test_the_writing_models_page_prints_what_it_documents():
@@ -209,6 +213,14 @@ def test_the_writing_models_page_prints_what_it_documents():
     assert "(9, 'grace', 'Austin')" in out  # merged by name
     assert "rows updated    1" in out
     assert "overwrite       [(2, 'linus', 'Oslo')]" in out
+    assert "allowed         ['append', 'delete', 'merge', 'overwrite']" in out
+    assert "delete          1 row" in out
+    assert "after instance  [(1, 'ada', 'Madrid'), (2, 'linus', 'Helsinki')]" in out
+    assert "none match      0 rows" in out
+    assert "left            [(1, 'ada', 'Madrid')]" in out
+    assert "no condition    objects has no delete: True" in out
+    assert "polars filter   ModelQueryError" in out
+    assert "not asked for   ModelWriteNotAllowedError" in out
     for line in (
         "no mode         TypeError",
         "append a file   ModelUnsupportedWriteModeError",

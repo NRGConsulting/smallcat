@@ -12,6 +12,7 @@ PACKAGES = [smallcat, models]
 REEXPORTED = {
     "smallcat": {
         "Catalog": "smallcat.catalog",
+        "DEFAULT_WRITE_MODES": "smallcat.models.enums",
         "ConnectionNotFoundError": "smallcat.connections_config",
         "ConnectionNotLoadedError": "smallcat.connections_config",
         "ConnectionsError": "smallcat.connections_config",
@@ -19,6 +20,7 @@ REEXPORTED = {
         "DuplicateConnectionError": "smallcat.connections_config",
     },
     "smallcat.models": {
+        "DEFAULT_WRITE_MODES": "smallcat.models.enums",
         "ManagerDescriptor": "smallcat.models.query",
         "UnsupportedFieldTypeError": "smallcat.models.schema",
     },

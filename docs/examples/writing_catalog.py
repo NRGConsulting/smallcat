@@ -126,6 +126,15 @@ metrics = people_table.update("people", "city = 'London'", {"city": "Bristol"}) 
 print("rows updated   ", metrics["num_updated_rows"])
 print("after update   ", rows(catalog.load_polars("people_replace")))
 
+title("catalog: delete rows by a predicate")
+print("rows deleted   ", catalog.delete("people_replace", where="city = 'Bristol'"))
+print("after delete   ", rows(catalog.load_polars("people_replace")))
+print("no match       ", catalog.delete("people_replace", where="id = 99"), "rows")
+try:  # a delete never empties the table by leaving the condition out
+    catalog.delete("people_replace", where="")
+except ValueError as e:
+    print("no condition   ", type(e).__name__, "-", e)
+
 title("catalog: what is refused")
 try:  # duplicated keys in the data: it would be ambiguous which row wins
     catalog.save_polars("people_upsert", people((7, "a", "x"), (7, "b", "y")))

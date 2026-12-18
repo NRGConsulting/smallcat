@@ -15,6 +15,7 @@ Save a DataFrame through a catalog entry. The mode lives in the entry
 | `ignore` | Writes only if the table does not exist; otherwise does nothing (see [`ignore`](#ignore-a-load-that-is-safe-to-run-twice)). | `delta_table` |
 | `merge` | Inserts the rows whose key is new and updates the ones whose key exists. Never deletes. | `delta_table` |
 | *update* | Sets columns on the rows a predicate selects. Not a save mode: a separate method on the dataset. | `delta_table` |
+| *delete* | Removes the rows a predicate selects. Not a save mode: [`Catalog.delete`](#deleting-rows-by-a-predicate). | `delta_table` |
 
 CSV, Excel and single-file Parquet can only be **replaced**. To add or merge
 rows, use a Delta table.
@@ -143,6 +144,38 @@ there is no way to update every row by leaving it out. Values are Python values
 (`str`, `bool`, `int`, `float`, `date`, `datetime` or `None`), written as escaped
 literals, never pasted into the SQL. Naming a column the table does not have is an
 error.
+
+## Deleting rows by a predicate
+
+`Catalog.delete(key, where=...)` removes the rows a predicate selects from a Delta
+table and returns how many it removed:
+
+```python
+catalog.delete("people_replace", where="city = 'Bristol'")    # 1
+catalog.delete("people_replace", where="id = 99")             # 0: nothing matched
+catalog.delete("people_replace", where="")                    # ValueError
+```
+
+```text
+rows deleted    1
+after delete    [(1, 'ada', 'Seville'), (2, 'linus', 'Helsinki'), (3, 'grace', 'Boston')]
+no match        0 rows
+no condition    ValueError - delete requires a non-empty predicate
+```
+
+* The predicate is **required**: there is no way to empty the table by leaving it
+  out. It is checked like a `where` (one expression, no subqueries, no `;`).
+* It runs in delta-rs (DataFusion), not in DuckDB. Plain comparisons, `AND`/`OR`,
+  `IN`, `LIKE`, `IS NULL` and `DATE '...'` literals behave the same; DuckDB-only
+  spellings (`LIKE ... ESCAPE '!'`, `TIMESTAMP '...'` literals) are refused with
+  a `ValueError`. A column the table does not have is a `ValueError` too.
+* Only `delta_table` entries delete: any other entry raises
+  `NotImplementedError`, as does a Databricks connection.
+* The delete is **logical**. It commits a new version of the table, and the rows it
+  removed stay in the storage, and can be read again with time travel
+  (`load_options: {version: ...}`), until a `VACUUM` removes them. smallcat does
+  not run `VACUUM` yet ([#12](https://github.com/NRGConsulting/smallcat/issues/12)).
+* When no row matches, nothing is written and no version is created.
 
 ## What is refused
 
